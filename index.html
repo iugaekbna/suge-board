@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>菅高校掲示板</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body{font-family:sans-serif;background:#f4f4f4;margin:0}
+header{background:#2c3e50;color:#fff;padding:15px;text-align:center;font-size:22px}
+main{padding:15px;max-width:800px;margin:auto}
+section{background:#fff;padding:15px;margin-bottom:15px;border-radius:8px}
+input,textarea,button{width:100%;margin-top:8px;padding:8px}
+button{background:#3498db;color:#fff;border:none;border-radius:4px}
+.thread-item{border-bottom:1px solid #ddd;padding:10px;cursor:pointer}
+.reply{background:#f9f9f9;padding:6px;margin-top:5px;border-radius:4px}
+.delete{background:#e74c3c}
+.anchor{color:#3498db;cursor:pointer}
+
+/* 規約オーバーレイ（デザイン影響なし） */
+#tosOverlay{
+  position:fixed; inset:0; background:rgba(0,0,0,.85);
+  color:#fff; z-index:9999; display:none; overflow:auto;
+}
+#tosBox{
+  max-width:800px; margin:40px auto; background:#111;
+  padding:20px; border-radius:8px;
+}
+#adminPanel{background:#fff;padding:15px;border-radius:8px;display:none}
+</style>
+</head>
+<body>
+
+<header>菅高校掲示板</header>
+
+<!-- 利用規約 -->
+<div id="tosOverlay">
+  <div id="tosBox">
+<pre style="white-space:pre-wrap;line-height:1.7">
+この利用規約（以下「本規約」）は、本掲示板（以下「本サービス」）の利用条件を定めるものです。
+本サービスを利用した場合、本規約に同意したものとみなします。
+
+第1条（目的）
+本サービスは、在校生同士の情報共有や交流を目的とした匿名掲示板です。
+利用者は、健全で節度ある利用を心がけるものとします。
+
+第2条（利用条件）
+本サービスは、原則として本校に関係する者の利用を想定しています。
+利用者は、日本の法律および公序良俗を遵守しなければなりません。
+管理人の指示がある場合は、これに従うものとします。
+
+第3条（禁止行為）
+・他者への誹謗中傷、侮辱、差別的な発言
+・個人情報の投稿（氏名、住所、電話番号、SNSアカウント等）
+・在校生・教職員・学校が特定される内容
+・なりすまし行為
+・荒らし行為、スパム行為
+・わいせつ、暴力的、不快な内容
+・犯罪行為の助長
+・著作権・肖像権侵害
+・その他管理人が不適切と判断する行為
+
+第4条（投稿内容）
+投稿内容の責任は投稿者本人が負います。
+投稿内容の正確性・安全性は保証されません。
+投稿は管理上の理由により削除される場合があります。
+
+第5条（削除・利用制限）
+管理人は事前通知なく削除・利用制限を行えます。
+削除理由の説明義務はありません。
+
+第6条（免責事項）
+管理人は一切の責任を負いません。
+トラブルは利用者間で解決してください。
+本サービスは予告なく変更・終了する場合があります。
+
+第7条（規約の変更）
+本規約は予告なく変更される場合があります。
+
+第8条（管理者）
+本サービスは管理人により運営されています。
+
+【通報方法】
+不適切な投稿には各投稿に設置された「通報」ボタンから通報してください。
+管理人が内容を確認し、必要に応じて削除等の対応を行います。
+</pre>
+<button onclick="agreeTOS()">同意して利用する</button>
+  </div>
+</div>
+
+<main>
+<section>
+<h2>スレッド作成</h2>
+<input id="newName" placeholder="名前（空欄で匿名）">
+<input id="newTitle" placeholder="スレッドタイトル">
+<textarea id="newContent" placeholder="最初の書き込み"></textarea>
+<button onclick="createThread()">作成</button>
+</section>
+
+<section id="threadListSection">
+<h2>スレッド一覧</h2>
+<div id="threadList"></div>
+</section>
+
+<section id="threadView" style="display:none"></section>
+
+<section id="adminPanel">
+<h2>🚨 通報一覧（管理人専用）</h2>
+<div id="reportList"></div>
+</section>
+</main>
+
+<script>
+const API_URL = 'https://script.google.com/macros/s/AKfycbzxw5sCNv36GeI5LABmZ_mAvGdtZ51WCUF6OzunkL4HCR0_brikoOpvDjw_cnC4ZokvYA/exec';
+const ADMIN_KEY = 'admin123';   // ←好きな文字列に変更
+const ANON='匿名';
+
+let myId = localStorage.getItem('myId') || crypto.randomUUID();
+localStorage.setItem('myId', myId);
+
+/* 規約 */
+function agreeTOS(){
+  localStorage.setItem('tosAgreed','yes');
+  tosOverlay.style.display='none';
+}
+
+/* 管理人判定 */
+if(new URLSearchParams(location.search).get('admin')===ADMIN_KEY){
+  localStorage.setItem('admin','1');
+}
+if(localStorage.getItem('admin')){
+  adminPanel.style.display='block';
+  loadReports();
+}
+
+/* API */
+async function api(action, data={}){
+  const res = await fetch(API_URL,{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action,myId,...data})
+  });
+  return await res.json();
+}
+
+function dailyId(){
+  const d=new Date().toISOString().slice(0,10);
+  return btoa(myId+d).slice(0,8);
+}
+
+/* スレッド */
+async function createThread(){
+  const name=newName.value.trim()||ANON;
+  const title=newTitle.value.trim();
+  const text=newContent.value.trim();
+  if(!title||!text)return alert('未入力');
+  await api('createThread',{name,title,text,id:dailyId()});
+  newName.value=newTitle.value=newContent.value='';
+  renderList();
+}
+
+async function renderList(){
+  threadView.style.display='none';
+  threadListSection.style.display='block';
+  const threads = await api('getThreads');
+  threadList.innerHTML='';
+  threads.forEach(t=>{
+    const d=document.createElement('div');
+    d.className='thread-item';
+    d.textContent=`${t.title}（${t.count}）`;
+    d.onclick=()=>openThread(t.id);
+    threadList.appendChild(d);
+  });
+}
+
+async function openThread(id){
+  threadListSection.style.display='none';
+  threadView.style.display='block';
+  const t = await api('getThread',{id});
+  threadView.innerHTML=`<button onclick="renderList()">←戻る</button><h2>${t.title}</h2>`;
+
+  t.posts.forEach(p=>{
+    const r=document.createElement('div');
+    r.className='reply';
+    r.innerHTML=`<b>${p.no}</b> ： ${p.name} <small>ID:${p.pid}</small><br>${linkAnchors(p.text)}
+      <br><button onclick="report('post','${id}',${p.no})">通報</button>`;
+    threadView.appendChild(r);
+  });
+
+  threadView.innerHTML+=`
+    <input id="replyName" placeholder="名前（空欄で匿名）">
+    <textarea id="replyText"></textarea>
+    <button onclick="addReply('${id}')">返信</button>`;
+}
+
+async function addReply(id){
+  const name=replyName.value.trim()||ANON;
+  const text=replyText.value.trim();
+  if(!text)return;
+  await api('addReply',{threadId:id,name,text,id2:dailyId()});
+  openThread(id);
+}
+
+/* 通報 */
+async function report(type,threadId,no){
+  const reason=prompt('通報理由');
+  if(!reason)return;
+  await api('report',{type,threadId,no,reason});
+  alert('通報しました');
+}
+
+/* 通報一覧 */
+async function loadReports(){
+  const res = await fetch(API_URL+'?reports=1');
+  const list = await res.json();
+  reportList.innerHTML='';
+  list.forEach(r=>{
+    reportList.innerHTML+=`
+      <div class="reply">
+        ${r.type} / スレ:${r.threadId} / No:${r.no}<br>
+        理由：${r.reason}
+      </div>`;
+  });
+}
+
+function linkAnchors(t){
+  return t.replace(/>>(\d+)/g,(m,n)=>`<span class="anchor" onclick="jump(${n})">>>${n}</span>`);
+}
+function jump(n){
+  const el=document.querySelectorAll('.reply')[n-1];
+  if(el)el.scrollIntoView({behavior:'smooth'});
+}
+
+/* 初期処理 */
+window.onload=()=>{
+  if(localStorage.getItem('tosAgreed')!=='yes'){
+    tosOverlay.style.display='block';
+  }
+  renderList();
+};
+</script>
+</body>
+</html>
